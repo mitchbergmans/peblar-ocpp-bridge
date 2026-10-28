@@ -27,6 +27,8 @@ class FakeCharger:
         self.cp_state = CPState.NO_EV_CONNECTED
         self.energy_wh = 10_000
         self.limit_ma = 16_000
+        # Limit set by another controller, e.g. EVCC over Modbus.
+        self.external_limit_ma = 32_000
         self.limit_writes: list[int] = []
         self.reachable = True
 
@@ -36,16 +38,17 @@ class FakeCharger:
     async def snapshot(self) -> ChargerSnapshot:
         if not self.reachable:
             raise ConnectionError("charger offline")
-        charging = self.cp_state == CPState.CHARGING and self.limit_ma > 0
+        actual_ma = min(self.limit_ma, self.external_limit_ma)
+        charging = self.cp_state == CPState.CHARGING and actual_ma > 0
         return ChargerSnapshot(
-            cp_state=self.cp_state if self.limit_ma > 0 or self.cp_state == CPState.NO_EV_CONNECTED else CPState.CHARGING_SUSPENDED,
+            cp_state=self.cp_state if actual_ma > 0 or self.cp_state == CPState.NO_EV_CONNECTED else CPState.CHARGING_SUSPENDED,
             energy_total_wh=self.energy_wh,
             energy_session_wh=0,
             power_w=11_000 if charging else 0,
             currents_a=[16.0, 16.0, 16.0] if charging else [0.0, 0.0, 0.0],
             voltages_v=[230.0, 230.0, 230.0],
             limit_ma=self.limit_ma,
-            limit_actual_ma=self.limit_ma,
+            limit_actual_ma=actual_ma,
         )
 
     async def set_current_limit(self, limit_ma: int) -> None:
@@ -214,6 +217,20 @@ async def test_charging_profile_sets_current_limit(harness):
 
     composite = await harness.csms.call(call.GetCompositeSchedule(connector_id=1, duration=300))
     assert composite.charging_schedule["charging_schedule_period"][0]["limit"] == 10
+
+
+async def test_pause_by_other_controller_reports_suspended_evse(harness):
+    harness.charger.external_limit_ma = 0
+    harness.start_bridge()
+    await wait_for(lambda: harness.bridge.online)
+    harness.charger.cp_state = CPState.CHARGING
+    await wait_for(lambda: harness.messages("StartTransaction"))
+    await wait_for(lambda: harness.statuses()[-1] == "SuspendedEVSE")
+
+    harness.charger.external_limit_ma = 16_000
+    await wait_for(lambda: harness.statuses()[-1] == "Charging")
+    assert len(harness.messages("StartTransaction")) == 1
+    assert not harness.messages("StopTransaction")
 
 
 async def test_remote_stop_pauses_until_unplugged(harness):

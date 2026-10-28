@@ -13,7 +13,7 @@ from datetime import datetime
 
 from ocpp.v16.enums import Action, ChargePointErrorCode, ChargePointStatus, Reason
 
-from .charger import ChargerSnapshot
+from .charger import MIN_CURRENT_MA, ChargerSnapshot
 from .smart_charging import SmartCharging, parse_time
 from .store import Store, Transaction
 
@@ -148,6 +148,8 @@ class SessionTracker:
             return ChargePointStatus.preparing, no_error, None
         if snap.charging:
             return ChargePointStatus.charging, no_error, None
-        if limit_ma == 0:
+        # The charger applies the lowest limit of all its sources, so another
+        # controller (e.g. EVCC over Modbus) can pause it while ours is open.
+        if limit_ma == 0 or snap.limit_actual_ma < MIN_CURRENT_MA:
             return ChargePointStatus.suspended_evse, no_error, None
         return ChargePointStatus.suspended_ev, no_error, None
