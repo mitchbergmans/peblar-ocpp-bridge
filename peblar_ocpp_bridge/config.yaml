@@ -2,7 +2,7 @@ name: Peblar OCPP bridge
 version: "0.1.0"
 slug: peblar_ocpp_bridge
 description: Connects a Peblar (BlueBuilt) charger to an OCPP 1.6J backoffice via its local REST API
-url: https://github.com/
+url: https://github.com/mitchbergmans/peblar-ocpp-bridge
 arch:
   - aarch64
   - amd64
